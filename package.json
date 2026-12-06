@@ -1,0 +1,7 @@
+{
+  "name": "primordial",
+  "version": "1.0.0",
+  "description": "Particle life in the browser: one table of attractions, lifelike creatures emerge.",
+  "license": "MIT",
+  "scripts": { "test": "node --test test/*.test.mjs", "start": "python3 -m http.server 8000" }
+}

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Primordial · particle life</title>
+<meta name="description" content="Coloured particles, one table of attractions, and lifelike creatures emerge. Edit the rules of life in your browser.">
+<style>
+/* VOICE: quiet lab notebook over a living petri dish
+   IDEA: a microscope slide; the rule table is the specimen label
+   PICTURE: the full-screen simulation itself
+   COLOUR+TYPE: deep ink-blue ground, species in evenly spaced hues; Inter-like system sans
+   LAYOUT: canvas fills the screen, one floating panel that collapses on phones */
+:root{--bg:#05070d;--panel:rgba(12,16,28,.82);--ink:#e8ecf5;--muted:#8a93a8;--line:rgba(255,255,255,.1);--accent:#7dd3fc}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none;cursor:crosshair}
+.panel{position:fixed;top:14px;left:14px;width:300px;max-height:calc(100vh - 28px);overflow:auto;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel.min .body{display:none}
+h1{font-size:20px;margin:0;letter-spacing:-.01em}
+.top{display:flex;align-items:center;gap:8px}.top h1{flex:1}
+p.lead{color:var(--muted);margin:6px 0 12px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+button,select{font:inherit;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:36px;cursor:pointer}
+button:hover,select:hover{border-color:rgba(255,255,255,.3)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);color:#04121c;border-color:var(--accent);font-weight:600}
+label.s{display:grid;grid-template-columns:90px 1fr 42px;align-items:center;gap:8px;margin:6px 0;color:var(--muted);font-size:13px}
+label.s output{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+h2{font-size:12px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+.matrix{display:grid;gap:3px}
+.matrix div{aspect-ratio:1;border-radius:4px;display:grid;place-items:center;font-size:10px;font-variant-numeric:tabular-nums;cursor:pointer;user-select:none;color:rgba(255,255,255,.85)}
+.matrix .h{cursor:default;background:none!important}.matrix .h i{width:12px;height:12px;border-radius:50%;display:block}
+.hint{color:var(--muted);font-size:12px;margin-top:8px}
+.stats{position:fixed;right:14px;bottom:12px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;background:var(--panel);padding:4px 10px;border-radius:999px;border:1px solid var(--line)}
+a{color:var(--accent)}
+@media (max-width:600px){.panel{left:8px;right:8px;top:8px;width:auto;max-height:55vh}}
+@media (prefers-reduced-motion:reduce){.panel{backdrop-filter:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Particle life simulation"></canvas>
+<div class="panel" id="panel">
+  <div class="top"><h1>Primordial</h1><button id="toggle" aria-label="Collapse panel">–</button></div>
+  <div class="body">
+    <p class="lead">Every colour follows one rule: how much it likes each other colour. From that table alone, cells, worms and hunters emerge.</p>
+    <div class="row">
+      <button class="primary" id="new">New universe</button>
+      <button id="pause">Pause</button>
+      <button id="share">Copy link</button>
+    </div>
+    <div class="row">
+      <select id="preset" aria-label="Rule preset">
+        <option value="random">Random rules</option><option value="cells">Cells</option><option value="chains">Chains</option>
+        <option value="predators">Predators &amp; prey</option><option value="symmetric">Symmetric (crystals)</option>
+      </select>
+      <button id="mutate" title="Nudge every rule a little">Mutate</button>
+    </div>
+    <label class="s">Species<input type="range" id="k" min="2" max="8" value="6"><output id="ko">6</output></label>
+    <label class="s">Particles<input type="range" id="n" min="300" max="3000" step="100" value="1600"><output id="no">1600</output></label>
+    <label class="s">Reach<input type="range" id="rmax" min="0.04" max="0.15" step="0.005" value="0.08"><output id="rmaxo">0.08</output></label>
+    <label class="s">Friction<input type="range" id="fr" min="0.01" max="0.2" step="0.01" value="0.04"><output id="fro">0.04</output></label>
+    <label class="s">Force<input type="range" id="fs" min="1" max="15" step="0.5" value="6"><output id="fso">6</output></label>
+    <h2>Rules of life · row likes column</h2>
+    <div class="matrix" id="matrix"></div>
+    <div class="hint">Click a cell to make a colour like another more, shift-click (or right-click) to make it like it less. Drag on the dish to stir it; hold Shift while dragging to pull particles together.</div>
+    <div class="hint">Open source · github.com/AIdotcom/primordial</div>
+  </div>
+</div>
+<div class="stats" id="stats"></div>
+<script src="sim.js"></script>
+<script>
+{
+const P = window.Primordial, cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const $ = id => document.getElementById(id);
+let W, paused = false, dpr = 1;
+const pointer = { active: false, x: 0, y: 0, sign: 1 };
+const hue = (i, k) => `hsl(${Math.round(i * 360 / k + 200) % 360} 90% 62%)`;
+
+function aspect() { return innerWidth / innerHeight; }
+function readHash() {
+  const m = location.hash.match(/^#s(\d+)-([a-z]+)-(\d)-(\d+)$/);
+  return m ? { seed: +m[1], preset: m[2], k: +m[3], n: +m[4] } : null;
+}
+function build(opts) {
+  const o = Object.assign({ seed: (Math.random() * 1e9) | 0, preset: $("preset").value, k: +$("k").value, n: +$("n").value }, opts);
+  $("preset").value = o.preset; $("k").value = o.k; $("ko").textContent = o.k; $("n").value = o.n; $("no").textContent = o.n;
+  W = P.create({ n: o.n, k: o.k, seed: o.seed, preset: o.preset, width: aspect(), height: 1 });
+  applySliders(); drawMatrix();
+  history.replaceState(null, "", `#s${o.seed}-${o.preset}-${o.k}-${o.n}`);
+  ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, cv.width, cv.height);
+}
+function applySliders() {
+  W.rmax = +$("rmax").value; W.friction = +$("fr").value; W.forceScale = +$("fs").value;
+  $("rmaxo").textContent = W.rmax.toFixed(3).replace(/0$/, ""); $("fro").textContent = W.friction.toFixed(2); $("fso").textContent = W.forceScale;
+}
+function drawMatrix() {
+  const k = W.k, box = $("matrix");
+  box.style.gridTemplateColumns = `repeat(${k + 1}, 1fr)`;
+  let h = `<div class="h"></div>`;
+  for (let j = 0; j < k; j++) h += `<div class="h"><i style="background:${hue(j, k)}"></i></div>`;
+  for (let i = 0; i < k; i++) {
+    h += `<div class="h"><i style="background:${hue(i, k)}"></i></div>`;
+    for (let j = 0; j < k; j++) {
+      const v = W.matrix[i][j], c = v >= 0 ? `rgba(52,211,153,${0.15 + v * 0.75})` : `rgba(248,113,113,${0.15 - v * 0.75})`;
+      h += `<div data-i="${i}" data-j="${j}" style="background:${c}" title="${v.toFixed(2)}">${(v >= 0 ? "+" : "") + v.toFixed(1)}</div>`;
+    }
+  }
+  box.innerHTML = h;
+}
+function nudge(e) {
+  const t = e.target.closest("[data-i]"); if (!t) return;
+  e.preventDefault();
+  const i = +t.dataset.i, j = +t.dataset.j, d = (e.shiftKey || e.type === "contextmenu") ? -0.25 : 0.25;
+  W.matrix[i][j] = Math.max(-1, Math.min(1, Math.round((W.matrix[i][j] + d) * 4) / 4));
+  drawMatrix();
+}
+function resize() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  if (W) { const a = aspect(); for (let i = 0; i < W.n; i++) W.x[i] = W.x[i] / W.width * a; W.width = a; }
+}
+function toWorld(e) { pointer.x = e.clientX / innerWidth * W.width; pointer.y = e.clientY / innerHeight; pointer.sign = e.shiftKey ? -1 : 1; }
+
+let frames = 0, last = performance.now(), fps = 0;
+function frame(now) {
+  if (!paused) P.step(W, pointer);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "rgba(5,7,13,0.32)"; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.globalCompositeOperation = "lighter";
+  const sx = cv.width / W.width, sy = cv.height, r = 1.7 * dpr;
+  for (let sp = 0; sp < W.k; sp++) {
+    ctx.fillStyle = hue(sp, W.k); ctx.beginPath();
+    for (let i = sp; i < W.n; i += W.k) { const x = W.x[i] * sx, y = W.y[i] * sy; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, 6.283); }
+    ctx.fill();
+  }
+  frames++;
+  if (now - last > 500) { fps = Math.round(frames * 1000 / (now - last)); frames = 0; last = now;
+    $("stats").textContent = `${W.n} particles · ${W.k} species · ${fps} fps${paused ? " · paused" : ""}`; }
+  requestAnimationFrame(frame);
+}
+
+$("new").onclick = () => build({});
+$("preset").onchange = () => build({});
+$("k").oninput = () => { $("ko").textContent = $("k").value; };
+$("k").onchange = () => build({});
+$("n").oninput = () => { $("no").textContent = $("n").value; };
+$("n").onchange = () => build({ seed: W.seed });
+["rmax", "fr", "fs"].forEach(id => $(id).oninput = applySliders);
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; };
+$("mutate").onclick = () => { const r = P.rng(Date.now() | 0); W.matrix = W.matrix.map(row => row.map(v => Math.max(-1, Math.min(1, v + (r() - 0.5) * 0.4)))); drawMatrix(); };
+$("share").onclick = async () => { try { await navigator.clipboard.writeText(location.href); $("share").textContent = "Copied!"; } catch { $("share").textContent = location.hash; } setTimeout(() => $("share").textContent = "Copy link", 1500); };
+$("toggle").onclick = () => { const m = $("panel").classList.toggle("min"); $("toggle").textContent = m ? "+" : "–"; };
+$("matrix").addEventListener("click", nudge); $("matrix").addEventListener("contextmenu", nudge);
+cv.addEventListener("pointerdown", e => { pointer.active = true; toWorld(e); cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => { if (pointer.active) toWorld(e); });
+["pointerup", "pointercancel"].forEach(t => cv.addEventListener(t, () => pointer.active = false));
+addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; if (e.key === " ") { e.preventDefault(); $("pause").click(); } if (e.key === "n") build({}); });
+addEventListener("resize", resize);
+addEventListener("hashchange", () => { const h = readHash(); if (h && (!W || h.seed !== W.seed)) build(h); });
+if (innerWidth < 600) { $("panel").classList.add("min"); $("toggle").textContent = "+"; }
+resize(); build(readHash() || { seed: 20261206, preset: "cells" });
+window.__world = () => W;
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
